@@ -209,14 +209,51 @@ def train_on(model, pairs, block, device, steps, bs, lr):
         opt.zero_grad(); loss.backward(); opt.step()
 
 
-def eval_acc(model, rng, block, device, n, max_digits, ops):
+def _operands(prompt):
+    body = prompt[:-1]
+    for op in "+-*":
+        if op in body[1:]:
+            i = body.index(op, 1)
+            return int(body[:i]), int(body[i + 1:]), op
+    raise ValueError(prompt)
+
+
+def eval_full(model, rng, block, device, n, max_digits, ops):
+    """Accuracy plus distribution/coverage metrics. 'hard' = a problem whose
+    larger operand uses the full digit budget - the band a narrowing loop drops
+    even while overall accuracy looks fine. This is how we catch diversity
+    collapse hiding under a rising accuracy number."""
+    from collections import Counter
     probs = [make_problem(rng, max_digits, ops) for _ in range(n)]
     prompts = [p for p, _ in probs]
     truths = [a for _, a in probs]
     preds = model.answer(prompts, device, block, temp=0.0)
-    correct = sum(int(pr == tr) for pr, tr in zip(preds, truths))
-    uniq = len(set(preds))
-    return correct / n, uniq / n
+    correct = [pr == tr for pr, tr in zip(preds, truths)]
+    acc = sum(correct) / n
+
+    counts = Counter(preds)
+    H = -sum((v / n) * math.log(v / n) for v in counts.values())
+    entropy = H / math.log(n) if n > 1 else 0.0          # 0..1 output-distribution spread
+    uniq = len(counts) / n
+
+    # balanced split: top half by answer magnitude = "hard" (the band a
+    # narrowing loop drops). Rank-based so both bands are always populated.
+    vals = []
+    for p in prompts:
+        a, b, op = _operands(p)
+        vals.append(abs({"+": a + b, "-": a - b, "*": a * b}[op]))
+    order = sorted(range(n), key=lambda i: vals[i])
+    hard_set = set(order[n // 2:])
+    hc = [correct[i] for i in range(n) if i in hard_set]
+    ec = [correct[i] for i in range(n) if i not in hard_set]
+    return {"acc": acc, "uniq": uniq, "entropy": entropy,
+            "hard_acc": (sum(hc) / len(hc)) if hc else 0.0,
+            "easy_acc": (sum(ec) / len(ec)) if ec else 0.0}
+
+
+def eval_acc(model, rng, block, device, n, max_digits, ops):
+    m = eval_full(model, rng, block, device, n, max_digits, ops)
+    return m["acc"], m["uniq"]
 
 
 # ----------------------------------------------------------------------------
@@ -331,12 +368,16 @@ def run_one(channel, param, seed, cfg, device, seed_state, seed_acc):
         fid = (sum(p[1] == true_answer(p[0]) for p in train_set) / len(train_set)) if train_set else 0.0
         ft_steps = max(40, min(900, math.ceil(len(train_set) / cfg["bs"]) * cfg["ft_epochs"]))
         train_on(model, train_set, cfg["block"], device, ft_steps, cfg["bs"], cfg["ft_lr"])
-        acc, div = eval_acc(model, rng, cfg["block"], device, cfg["eval_n"],
-                            cfg["max_digits"], cfg["ops"])
+        m = eval_full(model, rng, cfg["block"], device, cfg["eval_n"],
+                      cfg["max_digits"], cfg["ops"])
         recs.append({"channel": channel, "param": param, "seed": seed, "iter": it,
-                     "seed_acc": seed_acc, "fidelity": round(fid, 4), "acc": round(acc, 4),
-                     "diversity": round(div, 4), "ds_size": len(train_set)})
-        print(f"  [{channel} p={param} s={seed}] it{it} fid={fid:.2f} acc={acc:.3f} div={div:.3f} n={len(train_set)}")
+                     "seed_acc": seed_acc, "fidelity": round(fid, 4),
+                     "acc": round(m["acc"], 4), "diversity": round(m["uniq"], 4),
+                     "entropy": round(m["entropy"], 4),
+                     "hard_acc": round(m["hard_acc"], 4), "easy_acc": round(m["easy_acc"], 4),
+                     "ds_size": len(train_set)})
+        print(f"  [{channel} p={param} s={seed}] it{it} fid={fid:.2f} acc={m['acc']:.3f} "
+              f"hard={m['hard_acc']:.3f} easy={m['easy_acc']:.3f} H={m['entropy']:.2f} n={len(train_set)}")
     return recs
 
 

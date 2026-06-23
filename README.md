@@ -45,13 +45,27 @@ can be inspected (or resumed-by-rerun) at any point.
 - The `medium`/`full` sweeps add the verifier-fidelity (q) and anchor-fraction (r)
   axes needed for the money figure.
 
-## The result to look for
-On `plot.py`'s `*_fidelity.png`: verifier(q) and anchor(r) points should fall on
-**one monotone curve** (accuracy rises with measured training-label fidelity,
-regardless of whether that fidelity came from a verifier or a real anchor);
-self_judge sits at its self-accuracy fidelity; **replace collapses at the floor.**
-That single figure is the article's original contribution - it turns the refuted
-"you need a verifier" into the defensible "you need fidelity, from anywhere."
+## The results to look for
+The article's edge is the *non-obvious* claims, not "fidelity matters" (which is
+durr). `plot.py` produces four figures + a printed table aimed at them:
+
+- `*_fidelity.png` - verifier(q) and anchor(r) fall on **one curve**: fidelity,
+  not source, sets the ceiling (interchangeability). Replace collapses at the floor.
+- `*_coverage.png` - **the sharp one.** Solid = hard-band accuracy, dashed = easy.
+  Does a perfect verifier lift only the easy band (coverage / diversity collapse)
+  while a real-data anchor lifts the hard band too? If yes, "just build a better
+  verifier" is incomplete - the failure mode is silent narrowing, not low accuracy.
+- `*_tradeoff.png` - asymptotic accuracy vs output entropy: where each channel
+  lands (verifier high-acc/low-diversity vs anchor's balance).
+- `*_trajectories.png` - accuracy vs iteration per channel.
+- printed **q <-> r exchange rate**: which real-data fraction r buys the same
+  asymptotic accuracy as a verifier of fidelity q. A *quantitative* equivalence
+  ("q=0.75 == r=0.15"), not a platitude.
+
+What confirms the thesis: verifier and anchor interchangeable on `_fidelity`;
+verifier's hard-band lagging on `_coverage` while anchor closes it; a clean
+exchange rate. What would *refute* it (and we report honestly if so): verifier
+and anchor on different curves, or no coverage gap.
 
 ## Tuning knobs if a sweep looks off
 seed accuracy should land ~35-60% (room to move): adjust `seed_steps`. If a channel
